@@ -1,0 +1,200 @@
+{
+  "name": "ADMINT Campaign Generation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "admint-campaign-generation",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Campaign Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "webhookId": "admint-campaign-generation"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract and validate campaign data\nconst payload = $input.first().json;\n\n// Validate required fields\nif (!payload.data || !payload.data.businessName) {\n  throw new Error('Missing required business data');\n}\n\n// Prepare data for AI processing\nconst campaignData = {\n  businessName: payload.data.businessName,\n  businessType: payload.data.businessType,\n  location: payload.data.location,\n  phone: payload.data.phone,\n  campaignGoal: payload.data.campaignGoal,\n  offerDetails: payload.data.offerDetails,\n  targetAudience: payload.data.targetAudience,\n  visualPreferences: payload.data.visualPreferences,\n  language: payload.data.language || 'hindi',\n  promptEnhancement: payload.data.promptEnhancement || '',\n  autoPost: payload.data.autoPost || false,\n  selectedPlatforms: payload.data.selectedPlatforms || []\n};\n\n// Prepare prompts\nconst geminiPrompt = payload.geminiPrompt;\nconst fluxPrompt = payload.fluxPrompt;\nconst campaignId = payload.campaignId;\n\nreturn {\n  campaignData,\n  geminiPrompt,\n  fluxPrompt,\n  campaignId,\n  webhookSource: payload.webhookSource\n};"
+      },
+      "id": "data-processor",
+      "name": "Process Campaign Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "contents",
+              "value": "=[{\"parts\":[{\"text\":\"{{ $json.geminiPrompt }}\"}]}]"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "gemini-ai",
+      "name": "Generate AI Copy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [680, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gemini-api-key",
+          "name": "Gemini API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.flux.ai/v1/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "prompt",
+              "value": "={{ $json.fluxPrompt }}"
+            },
+            {
+              "name": "width",
+              "value": "1080"
+            },
+            {
+              "name": "height",
+              "value": "1080"
+            },
+            {
+              "name": "steps",
+              "value": "20"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "flux-ai",
+      "name": "Generate Poster",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [680, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "flux-api-key",
+          "name": "Flux AI API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process AI responses and create final campaign\nconst geminiResponse = $input.first().json;\nconst fluxResponse = $input.all()[1].json;\nconst campaignData = $input.first().json.campaignData;\n\n// Extract generated content\nlet generatedCaption = '';\nif (geminiResponse.candidates && geminiResponse.candidates[0]) {\n  generatedCaption = geminiResponse.candidates[0].content.parts[0].text;\n}\n\n// Extract poster URL\nlet posterUrl = 'https://images.pexels.com/photos/1640777/pexels-photo-1640777.jpeg';\nif (fluxResponse.images && fluxResponse.images[0]) {\n  posterUrl = fluxResponse.images[0].url;\n}\n\n// Generate hashtags from caption\nconst hashtags = generatedCaption.match(/#\\w+/g) || [\n  `#${campaignData.businessName.replace(/\\s+/g, '')}`,\n  `#${campaignData.businessType.replace(/\\s+/g, '')}`,\n  '#LocalBusiness',\n  '#SpecialOffer'\n];\n\n// Create final response\nconst response = {\n  success: true,\n  caption: generatedCaption,\n  hashtags: hashtags,\n  posterUrl: posterUrl,\n  campaignId: $input.first().json.campaignId,\n  timestamp: new Date().toISOString(),\n  aiGenerated: true\n};\n\nreturn response;"
+      },
+      "id": "response-processor",
+      "name": "Process AI Responses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "webhook-response",
+      "name": "Send Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Campaign Webhook": {
+      "main": [
+        [
+          {
+            "node": "Process Campaign Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Campaign Data": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Copy",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Generate Poster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Copy": {
+      "main": [
+        [
+          {
+            "node": "Process AI Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Poster": {
+      "main": [
+        [
+          {
+            "node": "Process AI Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process AI Responses": {
+      "main": [
+        [
+          {
+            "node": "Send Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "versionId": "1"
+}
